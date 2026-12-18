@@ -1,0 +1,63 @@
+name: Kernel Mack o1s (étape 1 - d'origine)
+
+# Lancement manuel uniquement : onglet Actions > Run workflow
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      WORK: ${{ github.workspace }}/work
+
+    steps:
+      - name: Récupérer ce dépôt
+        uses: actions/checkout@v4
+
+      - name: Libérer de l'espace disque
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Installer les outils
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bc binutils binutils-aarch64-linux-gnu bison brotli cpio \
+            erofs-utils flex kmod libelf-dev libssl-dev python3 unzip
+
+      - name: Cache du compilateur
+        uses: actions/cache@v4
+        with:
+          path: work/clang-r563880c
+          key: clang-r563880c
+
+      - name: Compilateur
+        run: bash mack/build.sh toolchain
+
+      - name: Sources
+        run: bash mack/build.sh sources
+
+      - name: Images d'origine de la ROM
+        run: bash mack/build.sh rom
+
+      - name: Compilation
+        run: bash mack/build.sh compile
+
+      # Si cette étape échoue, aucune image n'est produite
+      - name: Vérifier la compatibilité des modules
+        run: bash mack/build.sh check
+
+      - name: Créer les images
+        run: bash mack/build.sh package
+
+      - name: Publier les images
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-mack-o1s-origine
+          path: work/dist/
+          retention-days: 14
+          if-no-files-found: error
