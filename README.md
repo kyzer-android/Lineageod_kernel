@@ -15,6 +15,8 @@ Onglet **Actions** > **Kernel Mack o1s** > **Run workflow**. Compter environ 1 h
 
 Le résultat (artefact `kernel-mack-o1s-origine`) contient :
 
+- `kernel-mack-o1s-origine-*.zip` : zip AnyKernel3 à flasher depuis le recovery
+  (sideload ou fichier). Il ne remplace que le kernel : le ramdisk du téléphone est conservé
 - `boot-nouveau.tar` : kernel recompilé, à flasher avec Odin dans **AP**
 - `boot-origine.tar` : boot d'origine de la ROM, pour revenir en arrière
 - `boot.img`, `kernel.config`, `SHA256SUMS`
@@ -26,7 +28,7 @@ un module `.ko` de la ROM n'accepte pas le nouveau kernel (`mack/check_modules.p
 
 ```bash
 sudo apt-get install -y bc binutils binutils-aarch64-linux-gnu bison brotli cpio \
-  erofs-utils flex kmod libelf-dev libssl-dev python3 unzip
+  erofs-utils flex kmod libelf-dev libssl-dev python3 unzip zip
 bash mack/build.sh            # tout
 bash mack/build.sh compile    # ou une seule étape
 ```
@@ -38,3 +40,4 @@ bash mack/build.sh compile    # ou une seule étape
 - ROM : `Macktherealonereally/Exynos-LineageOS-Mack-ROM`, releases du 6 et du 19 novembre 2026
   (même commit de kernel)
 - Compilateur : clang `r563880c` d'AOSP, celui de la ROM
+- Zip : [AnyKernel3](https://github.com/osm0sis/AnyKernel3) d'osm0sis, commit `41f04bdb4ee3`

@@ -9,6 +9,7 @@
 #   boot.img            kernel recompilé + ramdisk d'origine de la ROM
 #   boot-nouveau.tar    la même image, à flasher avec Odin (case AP)
 #   boot-origine.tar    l'image d'origine, pour revenir en arrière avec Odin
+#   *.zip               zip AnyKernel3 à flasher depuis le recovery (kernel seul)
 #
 set -euo pipefail
 
@@ -38,6 +39,13 @@ CLANG_BIN="${CLANG_BIN:-}"
 MKBOOTIMG_REPO="https://github.com/LineageOS/android_system_tools_mkbootimg.git"
 MKBOOTIMG_COMMIT="808ecd09666ffe0ff5800f02af693abce56eb395"
 
+# AnyKernel3 d'osm0sis, pour le zip à flasher depuis le recovery
+AK3_REPO="https://github.com/osm0sis/AnyKernel3.git"
+AK3_COMMIT="41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1"
+
+# Étiquette du build, reprise dans le nom du zip et affichée au flash
+KERNEL_LABEL="${KERNEL_LABEL:-origine}"
+
 BOOT_PARTITION_SIZE=67108864   # taille de la partition boot (64 Mio)
 
 # ----------------------------------------------------------------- Dossiers ---
@@ -45,6 +53,7 @@ KERNEL_DIR="$WORK/kernel"
 OUT_DIR="$WORK/out"
 CLANG_DIR="$WORK/clang-$CLANG_VERSION"
 MKBOOTIMG_DIR="$WORK/mkbootimg"
+AK3_DIR="$WORK/anykernel3"
 ROM_DIR="$WORK/rom"
 DIST_DIR="$WORK/dist"
 
@@ -109,6 +118,8 @@ step_sources() {
     fetch_commit "$KERNEL_REPO" "$KERNEL_COMMIT" "$KERNEL_DIR"
     log "mkbootimg"
     fetch_commit "$MKBOOTIMG_REPO" "$MKBOOTIMG_COMMIT" "$MKBOOTIMG_DIR"
+    log "AnyKernel3"
+    fetch_commit "$AK3_REPO" "$AK3_COMMIT" "$AK3_DIR"
 }
 
 step_rom() {
@@ -176,8 +187,32 @@ step_check() {
         --modules "$ROM_DIR/vendor_ramdisk/lib/modules" "$ROM_DIR/vendor_dlkm/lib/modules"
 }
 
+# Zip AnyKernel3 : moteur d'osm0sis + notre anykernel.sh + le kernel
+make_zip() {
+    local release zip_dir zip_name
+    release="$(cat "$OUT_DIR/include/config/kernel.release")"
+    zip_dir="$WORK/zip"
+    zip_name="kernel-mack-o1s-${KERNEL_LABEL}-${release%%-*}-${KERNEL_COMMIT:0:12}.zip"
+
+    log "Zip AnyKernel3 ($zip_name)"
+    rm -rf "$zip_dir"
+    mkdir -p "$zip_dir"
+    cp -r "$AK3_DIR/META-INF" "$AK3_DIR/tools" "$AK3_DIR/LICENSE" "$zip_dir/"
+    cp "$SCRIPT_DIR/anykernel.sh" "$zip_dir/anykernel.sh"
+    cp "$OUT_DIR/arch/arm64/boot/Image" "$zip_dir/Image"
+
+    # Texte affiché par le recovery pendant le flash (ASCII pour sa police)
+    sed -i "s|^kernel.string=.*|kernel.string=Kernel Mack o1s - ${KERNEL_LABEL} - ${release}|" \
+        "$zip_dir/anykernel.sh"
+    grep -q "^kernel.string=.*${KERNEL_LABEL}" "$zip_dir/anykernel.sh" \
+        || die "anykernel.sh : kernel.string non mis à jour"
+
+    (cd "$zip_dir" && zip -q -r -9 -X "$DIST_DIR/$zip_name" .)
+    unzip -l "$DIST_DIR/$zip_name"
+}
+
 step_package() {
-    need python3 tar sha256sum
+    need python3 tar sha256sum zip
     log "Création des images"
     rm -rf "$DIST_DIR"
     mkdir -p "$DIST_DIR" "$WORK/tar/nouveau" "$WORK/tar/origine"
@@ -203,6 +238,7 @@ step_package() {
     tar --format=ustar --owner=0 --group=0 -C "$WORK/tar/nouveau" -cf "$DIST_DIR/boot-nouveau.tar" boot.img
     tar --format=ustar --owner=0 --group=0 -C "$WORK/tar/origine" -cf "$DIST_DIR/boot-origine.tar" boot.img
     cp "$OUT_DIR/.config" "$DIST_DIR/kernel.config"
+    make_zip
 
     (cd "$DIST_DIR" && sha256sum -- * > SHA256SUMS)
     log "Terminé"

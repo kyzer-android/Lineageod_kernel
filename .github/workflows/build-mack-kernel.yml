@@ -27,7 +27,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q bc binutils binutils-aarch64-linux-gnu bison brotli cpio \
-            erofs-utils flex kmod libelf-dev libssl-dev python3 unzip
+            erofs-utils flex kmod libelf-dev libssl-dev python3 unzip zip
 
       - name: Cache du compilateur
         uses: actions/cache@v4
