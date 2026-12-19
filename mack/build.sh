@@ -47,10 +47,13 @@ MKBOOTIMG_COMMIT="808ecd09666ffe0ff5800f02af693abce56eb395"
 AK3_REPO="https://github.com/osm0sis/AnyKernel3.git"
 AK3_COMMIT="41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1"
 
-# KernelSU-Next : branche legacy (kernels < 5.10), commit figé
+# KernelSU-Next : branche legacy (kernels < 5.10), commit figé.
+# 465490a2 est le dernier commit en interface (UAPI) 5, celle du gestionnaire
+# officiel v3.4.2. Les commits suivants passent en UAPI 6 : le gestionnaire
+# masquerait alors les onglets Superutilisateur et Modules.
 KSU_REPO="https://github.com/KernelSU-Next/KernelSU-Next.git"
 KSU_BRANCH="legacy"
-KSU_COMMIT="e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a"
+KSU_COMMIT="465490a26667ba4cf00b3be975a7e28e53978829"
 
 KERNEL_VARIANT="${KERNEL_VARIANT:-ksun}"
 case "$KERNEL_VARIANT" in

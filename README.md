@@ -35,7 +35,9 @@ kernel qui les remplace (Floppy par exemple), reflasher d'abord la ROM Mack.
 - Hooks manuels : `mack/ksun-hooks.patch` (exec, faccessat, stat, newfstat, read,
   input, reboot). Le setuid passe par le hook LSM de KernelSU-Next.
 - La version du kernel reste celle de la ROM (`.scmversion`), sans suffixe `-dirty`
-- Gestionnaire : application KernelSU-Next (signature officielle)
+- Gestionnaire : application KernelSU-Next **v3.4.2** officielle. Le kernel est figé
+  sur le commit `465490a2` de `legacy` (UAPI 5, version 33314) : le gestionnaire
+  exige la même UAPI que le kernel, et la suite de `legacy` est en UAPI 6
 
 ## Build local (WSL2 Ubuntu 24.04)
 
