@@ -1,8 +1,15 @@
-name: Kernel Mack o1s (étape 1 - d'origine)
+name: Kernel Mack o1s
+run-name: Kernel Mack o1s (${{ inputs.variante }})
 
 # Lancement manuel uniquement : onglet Actions > Run workflow
 on:
   workflow_dispatch:
+    inputs:
+      variante:
+        description: "ksun = avec KernelSU-Next, origine = kernel de la ROM sans modification"
+        type: choice
+        options: [ksun, origine]
+        default: ksun
 
 permissions:
   contents: read
@@ -13,6 +20,7 @@ jobs:
     timeout-minutes: 350
     env:
       WORK: ${{ github.workspace }}/work
+      KERNEL_VARIANT: ${{ inputs.variante }}
 
     steps:
       - name: Récupérer ce dépôt
@@ -57,7 +65,7 @@ jobs:
       - name: Publier les images
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-mack-o1s-origine
+          name: kernel-mack-o1s-${{ inputs.variante }}
           path: work/dist/
           retention-days: 14
           if-no-files-found: error

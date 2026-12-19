@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 #
-# Étape 1 : recompile le kernel de la ROM Mack (Galaxy S21 / o1s) SANS modification.
+# Recompile le kernel de la ROM Mack (Galaxy S21 / o1s).
 # Utilisable dans GitHub Actions comme en local (WSL2 Ubuntu 24.04).
 #
-# Usage : bash mack/build.sh [all|toolchain|sources|rom|compile|check|package]
+# Usage : KERNEL_VARIANT=ksun bash mack/build.sh [all|toolchain|sources|rom|compile|check|package]
+#
+# Variantes (KERNEL_VARIANT) :
+#   origine   kernel de la ROM sans modification
+#   ksun      + KernelSU-Next (branche legacy, hooks manuels de mack/ksun-hooks.patch)
 #
 # Résultat dans $WORK/dist :
 #   boot.img            kernel recompilé + ramdisk d'origine de la ROM
@@ -43,8 +47,19 @@ MKBOOTIMG_COMMIT="808ecd09666ffe0ff5800f02af693abce56eb395"
 AK3_REPO="https://github.com/osm0sis/AnyKernel3.git"
 AK3_COMMIT="41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1"
 
+# KernelSU-Next : branche legacy (kernels < 5.10), commit figé
+KSU_REPO="https://github.com/KernelSU-Next/KernelSU-Next.git"
+KSU_BRANCH="legacy"
+KSU_COMMIT="e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a"
+
+KERNEL_VARIANT="${KERNEL_VARIANT:-ksun}"
+case "$KERNEL_VARIANT" in
+    origine|ksun) ;;
+    *) echo "KERNEL_VARIANT doit valoir origine ou ksun" >&2; exit 1 ;;
+esac
+
 # Étiquette du build, reprise dans le nom du zip et affichée au flash
-KERNEL_LABEL="${KERNEL_LABEL:-origine}"
+KERNEL_LABEL="${KERNEL_LABEL:-$KERNEL_VARIANT}"
 
 BOOT_PARTITION_SIZE=67108864   # taille de la partition boot (64 Mio)
 
@@ -54,6 +69,7 @@ OUT_DIR="$WORK/out"
 CLANG_DIR="$WORK/clang-$CLANG_VERSION"
 MKBOOTIMG_DIR="$WORK/mkbootimg"
 AK3_DIR="$WORK/anykernel3"
+KSU_DIR="$WORK/KernelSU-Next"
 ROM_DIR="$WORK/rom"
 DIST_DIR="$WORK/dist"
 
@@ -80,6 +96,18 @@ fetch_commit() {
     git -C "$dir" remote add origin "$repo"
     git -C "$dir" fetch -q --depth 1 origin "$commit"
     git -C "$dir" -c advice.detachedHead=false checkout -q FETCH_HEAD
+}
+
+# Récupère une branche avec son historique (sans le contenu des anciens fichiers) :
+# KernelSU-Next calcule sa version à partir du nombre de commits et du dernier tag.
+fetch_history() {
+    local repo="$1" branch="$2" commit="$3" dir="$4"
+    if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)" = "$commit" ]; then
+        return 0
+    fi
+    rm -rf "$dir"
+    git clone -q --filter=blob:none --single-branch --branch "$branch" "$repo" "$dir"
+    git -C "$dir" -c advice.detachedHead=false checkout -q "$commit"
 }
 
 use_clang() {
@@ -112,10 +140,37 @@ step_toolchain() {
     rm -f "$WORK/clang.tar.gz"
 }
 
+# Ajoute KernelSU-Next aux sources du kernel, comme son setup.sh, puis pose les hooks
+integrate_ksun() {
+    log "KernelSU-Next ($KSU_BRANCH, ${KSU_COMMIT:0:12})"
+    fetch_history "$KSU_REPO" "$KSU_BRANCH" "$KSU_COMMIT" "$KSU_DIR"
+
+    ln -sfn "$KSU_DIR/kernel" "$KERNEL_DIR/drivers/kernelsu"
+    # shellcheck disable=SC2016  # $(CONFIG_KSU) est pour make, pas pour le shell
+    printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$KERNEL_DIR/drivers/Makefile"
+    [ "$(tail -n 1 "$KERNEL_DIR/drivers/Kconfig")" = "endmenu" ] \
+        || die "drivers/Kconfig : fin de fichier inattendue"
+    sed -i '$d' "$KERNEL_DIR/drivers/Kconfig"
+    printf 'source "drivers/kernelsu/Kconfig"\n\nendmenu\n' >> "$KERNEL_DIR/drivers/Kconfig"
+
+    log "Hooks manuels (mack/ksun-hooks.patch)"
+    git -C "$KERNEL_DIR" apply --verbose "$SCRIPT_DIR/ksun-hooks.patch"
+
+    # Sans ce fichier, les sources modifiées ajouteraient « -dirty » à la version du
+    # kernel. On garde exactement celle de la ROM.
+    printf -- '-g%s\n' "${KERNEL_COMMIT:0:12}" > "$KERNEL_DIR/.scmversion"
+}
+
 step_sources() {
     need git
     log "Sources du kernel ($KERNEL_TAG)"
     fetch_commit "$KERNEL_REPO" "$KERNEL_COMMIT" "$KERNEL_DIR"
+    # Repart de sources propres : KernelSU-Next modifie certains fichiers en compilant
+    git -C "$KERNEL_DIR" reset -q --hard
+    git -C "$KERNEL_DIR" clean -q -fdx
+    if [ "$KERNEL_VARIANT" = ksun ]; then
+        integrate_ksun
+    fi
     log "mkbootimg"
     fetch_commit "$MKBOOTIMG_REPO" "$MKBOOTIMG_COMMIT" "$MKBOOTIMG_DIR"
     log "AnyKernel3"
@@ -151,6 +206,19 @@ step_rom() {
     touch "$ROM_DIR/.ok"
 }
 
+# La ROM embarque sa config : toute différence, hors version d'outil et KernelSU-Next,
+# est bloquante
+compare_with_rom() {
+    log "Comparaison avec la config de la ROM"
+    local ignore='^CONFIG_(CC_VERSION_TEXT|CLANG_VERSION|LLD_VERSION|AS_VERSION)=|CONFIG_KSU'
+    if diff <(grep -Ev "$ignore" "$WORK/rom.config" | grep CONFIG_ | sort) \
+            <(grep -Ev "$ignore" "$OUT_DIR/.config" | grep CONFIG_ | sort); then
+        echo "Identique (hors KernelSU-Next)"
+    else
+        die "la config diffère de celle de la ROM (voir ci-dessus)"
+    fi
+}
+
 step_compile() {
     need make flex bison bc python3 perl
     use_clang
@@ -161,22 +229,32 @@ step_compile() {
     kmake gki_defconfig samsung/exynos2100.config samsung/o1s.config > "$WORK/config.log" 2>&1 \
         || { tail -n 40 "$WORK/config.log"; die "échec de la configuration"; }
 
-    # La ROM embarque sa config : toute différence, hors version d'outil, est bloquante
-    log "Comparaison avec la config de la ROM"
     "$KERNEL_DIR/scripts/extract-ikconfig" "$ROM_DIR/boot/kernel" > "$WORK/rom.config"
     grep -q '^CONFIG_MODVERSIONS=y' "$WORK/rom.config" || die "config de la ROM illisible"
-    local ignore='^CONFIG_(CC_VERSION_TEXT|CLANG_VERSION|LLD_VERSION|AS_VERSION)='
-    if diff <(grep -Ev "$ignore" "$WORK/rom.config" | grep CONFIG_ | sort) \
-            <(grep -Ev "$ignore" "$OUT_DIR/.config" | grep CONFIG_ | sort); then
-        echo "Identique"
-    else
-        die "la config diffère de celle de la ROM (voir ci-dessus)"
+    compare_with_rom
+
+    if [ "$KERNEL_VARIANT" = ksun ]; then
+        # Hooks manuels : la ROM a CONFIG_KPROBES=y, KernelSU-Next choisirait sinon les kprobes
+        log "Options KernelSU-Next"
+        "$KERNEL_DIR/scripts/config" --file "$OUT_DIR/.config" \
+            -e KSU -e KSU_MANUAL_HOOK -d KSU_DEBUG
+        kmake olddefconfig > /dev/null
+        grep -E '^CONFIG_KSU' "$OUT_DIR/.config"
+        grep -q '^CONFIG_KSU=y' "$OUT_DIR/.config" || die "CONFIG_KSU absent"
+        grep -q '^CONFIG_KSU_MANUAL_HOOK=y' "$OUT_DIR/.config" || die "CONFIG_KSU_MANUAL_HOOK absent"
+        compare_with_rom
     fi
 
     # Les modules sont compilés aussi : ils déterminent les symboles que le kernel exporte
     log "Compilation ($JOBS tâches)"
     kmake -j"$JOBS" Image modules
     ls -lh "$OUT_DIR/arch/arm64/boot/Image"
+
+    if [ "$KERNEL_VARIANT" = ksun ]; then
+        grep -q ' ksu_handle_sys_reboot$' "$OUT_DIR/System.map" \
+            || die "KernelSU-Next absent du kernel compilé"
+        echo "KernelSU-Next présent dans le kernel"
+    fi
 }
 
 step_check() {
