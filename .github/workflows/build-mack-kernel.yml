@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       variante:
-        description: "ksun = avec KernelSU-Next, origine = kernel de la ROM sans modification"
+        description: "ksun = avec KernelSU-Next, ksun-susfs = KernelSU-Next + SUSFS, origine = kernel de la ROM sans modification"
         type: choice
-        options: [ksun, origine]
+        options: [ksun, ksun-susfs, origine]
         default: ksun
 
 permissions:

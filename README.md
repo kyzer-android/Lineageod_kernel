@@ -6,8 +6,8 @@ ajoute KernelSU-Next (hooks manuels) et SUSFS, étape par étape.
 | Étape | Contenu | État |
 |---|---|---|
 | 1 | Kernel d'origine, sans modification (variante `origine`) | ✅ Démarre sur le S21 |
-| 2 | + KernelSU-Next (branche `legacy`, hooks manuels, variante `ksun`) | En test |
-| 3 | + SUSFS | À faire |
+| 2 | + KernelSU-Next (branche `legacy`, hooks manuels, variante `ksun`) | ✅ Root fonctionnel |
+| 3 | + SUSFS v2.3.0 (variante `ksun-susfs`) | En test |
 
 ## Lancer un build
 
@@ -38,6 +38,23 @@ kernel qui les remplace (Floppy par exemple), reflasher d'abord la ROM Mack.
 - Gestionnaire : KernelSU-Next `v3.4.2-50-gb427a3f9` (UAPI 6). Le kernel est figé
   sur le commit `e5f5ec99` de `legacy` (UAPI 6, version 33327). Le gestionnaire exige
   la même UAPI que le kernel : la 3.4.2 officielle (UAPI 5) irait avec `465490a2`
+
+## SUSFS (variante `ksun-susfs`)
+
+SUSFS v2.3.0 (simonpunk), repris du kernel Floppy (`FlopKernel-Series/flop_exynos2100_kernel`),
+qui l'intègre déjà au même kernel Exynos 2100 :
+
+- `mack/susfs/fs/susfs.c`, `mack/susfs/include/linux/susfs*.h` : fichiers SUSFS
+  (identiques dans les commits Floppy `bfd972290` et `dc17ad08a`)
+- `mack/susfs/susfs-kernel.patch` : modifications SUSFS du kernel, prises dans
+  `bfd972290` (dernier commit Floppy en 5.4.302, comme la ROM). Le reste de Floppy
+  (fake uname, spoof BPF, masquage « lineage » dans maps, etc.) est écarté
+- `mack/susfs/ksu-susfs-glue.patch` : ajouts SUSFS de Floppy à KernelSU-Next. La copie de
+  KernelSU-Next de Floppy (`dc17ad08a`) est exactement `e5f5ec99` plus ces ajouts, donc
+  même version (33327) et même UAPI (6) que la variante `ksun`
+- Hooks KernelSU-Next : les mêmes que `ksun` (`mack/ksun-hooks.patch`)
+- Options SUSFS : toutes à leur valeur par défaut (activées), comme chez Floppy
+- Côté téléphone : module `susfs4ksu` (outil `ksu_susfs`) pour configurer SUSFS
 
 ## Build local (WSL2 Ubuntu 24.04)
 

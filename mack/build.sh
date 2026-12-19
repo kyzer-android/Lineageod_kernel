@@ -7,7 +7,8 @@
 #
 # Variantes (KERNEL_VARIANT) :
 #   origine   kernel de la ROM sans modification
-#   ksun      + KernelSU-Next (branche legacy, hooks manuels de mack/ksun-hooks.patch)
+#   ksun        + KernelSU-Next (branche legacy, hooks manuels de mack/ksun-hooks.patch)
+#   ksun-susfs  + KernelSU-Next + SUSFS v2.3.0 (fichiers et patchs de mack/susfs/)
 #
 # Résultat dans $WORK/dist :
 #   boot.img            kernel recompilé + ramdisk d'origine de la ROM
@@ -55,10 +56,18 @@ KSU_REPO="https://github.com/KernelSU-Next/KernelSU-Next.git"
 KSU_BRANCH="legacy"
 KSU_COMMIT="e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a"
 
+# SUSFS v2.3.0 (simonpunk), repris du kernel Floppy (FlopKernel-Series/flop_exynos2100_kernel),
+# qui l'intègre au même kernel Exynos 2100 :
+#   - susfs/fs, susfs/include : fichiers SUSFS, identiques en bfd972290 et dc17ad08a
+#   - susfs/susfs-kernel.patch : modifications SUSFS du kernel, prises en bfd972290
+#     (dernier commit Floppy en 5.4.302, comme la ROM), sans le reste de Floppy
+#   - susfs/ksu-susfs-glue.patch : ajouts SUSFS de Floppy à KernelSU-Next ; sa copie de
+#     KernelSU-Next (dc17ad08a) est exactement e5f5ec99 plus ces ajouts
+
 KERNEL_VARIANT="${KERNEL_VARIANT:-ksun}"
 case "$KERNEL_VARIANT" in
-    origine|ksun) ;;
-    *) echo "KERNEL_VARIANT doit valoir origine ou ksun" >&2; exit 1 ;;
+    origine|ksun|ksun-susfs) ;;
+    *) echo "KERNEL_VARIANT doit valoir origine, ksun ou ksun-susfs" >&2; exit 1 ;;
 esac
 
 # Étiquette du build, reprise dans le nom du zip et affichée au flash
@@ -147,6 +156,13 @@ step_toolchain() {
 integrate_ksun() {
     log "KernelSU-Next ($KSU_BRANCH, ${KSU_COMMIT:0:12})"
     fetch_history "$KSU_REPO" "$KSU_BRANCH" "$KSU_COMMIT" "$KSU_DIR"
+    # Repart d'un KernelSU-Next propre (une compilation SUSFS précédente l'a modifié)
+    git -C "$KSU_DIR" reset -q --hard
+    git -C "$KSU_DIR" clean -q -fdx
+    if [ "$KERNEL_VARIANT" = ksun-susfs ]; then
+        log "Ajouts SUSFS à KernelSU-Next (mack/susfs/ksu-susfs-glue.patch)"
+        git -C "$KSU_DIR" apply --verbose "$SCRIPT_DIR/susfs/ksu-susfs-glue.patch"
+    fi
 
     ln -sfn "$KSU_DIR/kernel" "$KERNEL_DIR/drivers/kernelsu"
     # shellcheck disable=SC2016  # $(CONFIG_KSU) est pour make, pas pour le shell
@@ -158,6 +174,14 @@ integrate_ksun() {
 
     log "Hooks manuels (mack/ksun-hooks.patch)"
     git -C "$KERNEL_DIR" apply --verbose "$SCRIPT_DIR/ksun-hooks.patch"
+
+    if [ "$KERNEL_VARIANT" = ksun-susfs ]; then
+        log "SUSFS (mack/susfs/)"
+        cp "$SCRIPT_DIR/susfs/fs/susfs.c" "$KERNEL_DIR/fs/"
+        cp "$SCRIPT_DIR/susfs/include/linux/susfs.h" "$SCRIPT_DIR/susfs/include/linux/susfs_def.h" \
+            "$KERNEL_DIR/include/linux/"
+        git -C "$KERNEL_DIR" apply --verbose "$SCRIPT_DIR/susfs/susfs-kernel.patch"
+    fi
 
     # Sans ce fichier, les sources modifiées ajouteraient « -dirty » à la version du
     # kernel. On garde exactement celle de la ROM.
@@ -171,9 +195,9 @@ step_sources() {
     # Repart de sources propres : KernelSU-Next modifie certains fichiers en compilant
     git -C "$KERNEL_DIR" reset -q --hard
     git -C "$KERNEL_DIR" clean -q -fdx
-    if [ "$KERNEL_VARIANT" = ksun ]; then
-        integrate_ksun
-    fi
+    case "$KERNEL_VARIANT" in
+        ksun|ksun-susfs) integrate_ksun ;;
+    esac
     log "mkbootimg"
     fetch_commit "$MKBOOTIMG_REPO" "$MKBOOTIMG_COMMIT" "$MKBOOTIMG_DIR"
     log "AnyKernel3"
@@ -236,15 +260,22 @@ step_compile() {
     grep -q '^CONFIG_MODVERSIONS=y' "$WORK/rom.config" || die "config de la ROM illisible"
     compare_with_rom
 
-    if [ "$KERNEL_VARIANT" = ksun ]; then
+    if [ "$KERNEL_VARIANT" != origine ]; then
         # Hooks manuels : la ROM a CONFIG_KPROBES=y, KernelSU-Next choisirait sinon les kprobes
         log "Options KernelSU-Next"
         "$KERNEL_DIR/scripts/config" --file "$OUT_DIR/.config" \
             -e KSU -e KSU_MANUAL_HOOK -d KSU_DEBUG
+        if [ "$KERNEL_VARIANT" = ksun-susfs ]; then
+            # Les options SUSFS restent à leur valeur par défaut, comme chez Floppy
+            "$KERNEL_DIR/scripts/config" --file "$OUT_DIR/.config" -e KSU_SUSFS
+        fi
         kmake olddefconfig > /dev/null
         grep -E '^CONFIG_KSU' "$OUT_DIR/.config"
         grep -q '^CONFIG_KSU=y' "$OUT_DIR/.config" || die "CONFIG_KSU absent"
         grep -q '^CONFIG_KSU_MANUAL_HOOK=y' "$OUT_DIR/.config" || die "CONFIG_KSU_MANUAL_HOOK absent"
+        if [ "$KERNEL_VARIANT" = ksun-susfs ]; then
+            grep -q '^CONFIG_KSU_SUSFS=y' "$OUT_DIR/.config" || die "CONFIG_KSU_SUSFS absent"
+        fi
         compare_with_rom
     fi
 
@@ -253,10 +284,14 @@ step_compile() {
     kmake -j"$JOBS" Image modules
     ls -lh "$OUT_DIR/arch/arm64/boot/Image"
 
-    if [ "$KERNEL_VARIANT" = ksun ]; then
+    if [ "$KERNEL_VARIANT" != origine ]; then
         grep -q ' ksu_handle_sys_reboot$' "$OUT_DIR/System.map" \
             || die "KernelSU-Next absent du kernel compilé"
         echo "KernelSU-Next présent dans le kernel"
+    fi
+    if [ "$KERNEL_VARIANT" = ksun-susfs ]; then
+        grep -q ' susfs_init$' "$OUT_DIR/System.map" || die "SUSFS absent du kernel compilé"
+        echo "SUSFS présent dans le kernel"
     fi
 }
 
